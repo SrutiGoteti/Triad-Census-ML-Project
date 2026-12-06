@@ -10,10 +10,10 @@ Start every new Claude chat by uploading this file and saying which phase is nex
 | 1 | C++ global triad census, validated vs NetworkX | Done (6 Dec 2026) |
 | 2 | Per-node triad profiles + Elliptic feature CSV | Done (6 Dec 2026) |
 | 3 | First OpenMP version + speedup chart | Done (6 Dec 2026) |
-| 4 | Baseline RF / XGBoost on Elliptic (time split) | Code done + tested; run locally |
-| 5 | 4-1 review report and slides | Next |
+| 4 | Baseline RF / XGBoost on Elliptic (time split) | Done (7 Dec 2026) |
+| 5 | 4-1 review report and slides | Done (7 Dec 2026) |
 | --- | **50% line (4-1 review)** | |
-| 6 | Load-balanced OpenMP, SNAP scaling | |
+| 6 | Load-balanced OpenMP, SNAP scaling | Next |
 | 7 | ML with triad features, feature importance | |
 | 8 | GNN baseline (GCN / GraphSAGE) | |
 | 9 | Neo4j Cypher comparison | |
@@ -213,12 +213,52 @@ Finds `elliptic_txs_features.csv` under `data/` (or pass `--features <path>`).
 Writes `results/phase4_metrics.csv`, `phase4_f1_by_timestep.csv`,
 `phase4_feature_importance.csv`, `phase4_f1_by_timestep.png`.
 
-Results on Elliptic: (paste the script output here)
+Results on Elliptic (run in Windows Python; 46,564 labelled: train 29,894 /
+test 16,670; 5 seeds, mean +- std of illicit F1):
 
-## Next: Phase 5
-4-1 review report and slides: problem, dataset, triad census method
-(Batagelj-Mrvar), validation, Phase 1 census, Phase 2 role findings, Phase 3
-speedup, Phase 4 baseline vs +triads, plan for the remaining 50%.
+| Features | n | RF F1 | XGB F1 | RF F1 35-42 | RF F1 43-49 |
+|---|---|---|---|---|---|
+| LF | 93 | 0.773 +- 0.005 | 0.769 +- 0.004 | 0.869 | 0.027 |
+| AF | 165 | 0.814 +- 0.004 | 0.813 +- 0.002 | 0.905 | 0.030 |
+| TRI | 20 | 0.138 +- 0.005 | 0.121 +- 0.009 | 0.169 | 0.021 |
+| LF+TRI | 113 | 0.776 +- 0.005 | 0.777 +- 0.004 | 0.871 | 0.026 |
+| AF+TRI | 185 | 0.815 +- 0.004 | 0.815 +- 0.003 | 0.905 | 0.031 |
+
+- Baseline matches the literature (Weber et al. 2019 RF AF ~0.79; later
+  papers ~0.80-0.82), so the pipeline is sound.
+- Triad features add no significant gain over AF (0.814 -> 0.815, within
+  seed noise); small gain over LF (+0.003 RF, +0.008 XGB). Alone they are
+  weak (F1 0.12-0.14). RF importance: best triad rank 86 of 185, total 0.007.
+- All models collapse after the dark-market shutdown (F1 ~0.03, steps 43-49),
+  the known Elliptic effect.
+- Explanation: the Elliptic graph is nearly a tree (030T only 8,623), so most
+  triad counts restate in/out-degree (e.g. fan-out centre count = C(outdeg, 2)),
+  which the 165 engineered features already contain. The Phase 2 label
+  differences are real but already captured.
+- Direction for the second half: Phase 7 tests features beyond degree
+  (normalised/closure triad features, neighbour-averaged triad profiles, a
+  degree-only control); Phase 10 tests triads on IBM AML, which has raw
+  transactions and no engineered features, the realistic setting.
+
+## Phase 5 - 4-1 review deck and report
+
+Done:
+- Slide deck (14 slides, speaker notes on every slide): "Triad Census for
+  Graph Anomaly Detection - 4-1 Review", in Claude (Slides). Problem, Elliptic,
+  16 triad types (diagram), what we built, validation, census, roles, OpenMP
+  chart, classifier table, key finding, status, plan, summary.
+- Written report: "Triad Census for Graph Anomaly Detection - 4-1 Review
+  Report", in Claude (Docs): abstract, introduction, dataset, method,
+  implementation, validation, results, discussion, plan, references.
+- Both can be shared with the team and exported (deck: PDF/PowerPoint;
+  report: Word/PDF).
+- To fill in: team member names on the cover slide.
+
+## Next: Phase 6
+Load-balanced OpenMP (e.g. degree-aware ordering or edge-based work
+partitioning, per-thread buffers instead of atomics for per-node counts,
+parallel table setup) and scaling runs on large SNAP graphs (millions of
+edges), with the same thread-consistency tests.
 
 Open issue: `git push` fails in WSL (no GitHub login). Commit in Ubuntu, push
 from Windows Command Prompt.
