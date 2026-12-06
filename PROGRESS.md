@@ -10,8 +10,8 @@ Start every new Claude chat by uploading this file and saying which phase is nex
 | 1 | C++ global triad census, validated vs NetworkX | Done (6 Dec 2026) |
 | 2 | Per-node triad profiles + Elliptic feature CSV | Done (6 Dec 2026) |
 | 3 | First OpenMP version + speedup chart | Done (6 Dec 2026) |
-| 4 | Baseline RF / XGBoost on Elliptic (time split) | Next |
-| 5 | 4-1 review report and slides | |
+| 4 | Baseline RF / XGBoost on Elliptic (time split) | Code done + tested; run locally |
+| 5 | 4-1 review report and slides | Next |
 | --- | **50% line (4-1 review)** | |
 | 6 | Load-balanced OpenMP, SNAP scaling | |
 | 7 | ML with triad features, feature importance | |
@@ -189,12 +189,36 @@ Results on Elliptic (K's laptop, 22 logical cores, WSL Ubuntu, median of 9):
 - Chart: `results/openmp_speedup.png` (redraw without re-running:
   `python3 scripts/benchmark_openmp.py --plot-only`).
 
-## Next: Phase 4
-Baseline classifiers on Elliptic with the standard time split (train on time
-steps 1-34, test on 35-49, labelled nodes only): Random Forest and XGBoost on
-the 165 original features, then + the 20 non-zero triad features. Report
-illicit-class precision, recall, F1 and the drop after the dark-market
-shutdown (time step 43+).
+## Phase 4 - baseline classifiers
+
+Done:
+- `scripts/train_baseline.py`: labelled transactions only (1 = illicit,
+  0 = licit), train time steps 1-34, test 35-49 (Weber et al. 2019 split).
+  Feature sets: LF (93 local, time step left out), AF (LF + 72 aggregated),
+  TRI (non-zero triad columns), LF+TRI, AF+TRI. Random Forest (50 trees,
+  max_features 50) and XGBoost (300 trees, depth 6), 5 seeds each.
+- Reports illicit precision / recall / F1 (mean +- std), F1 before and after
+  the dark-market shutdown (steps 35-42 vs 43-49), micro-F1, F1 per test
+  time step, and RF feature importance for AF+TRI (where triads rank).
+- Safety checks: exact one-to-one join on txId, time steps must agree
+  between files, label coding checked (illicit must be the minority).
+- Tested end to end on synthetic data in the Elliptic format.
+
+To run (Windows or WSL, from the repo root):
+```
+pip install pandas scikit-learn xgboost matplotlib
+python scripts/train_baseline.py
+```
+Finds `elliptic_txs_features.csv` under `data/` (or pass `--features <path>`).
+Writes `results/phase4_metrics.csv`, `phase4_f1_by_timestep.csv`,
+`phase4_feature_importance.csv`, `phase4_f1_by_timestep.png`.
+
+Results on Elliptic: (paste the script output here)
+
+## Next: Phase 5
+4-1 review report and slides: problem, dataset, triad census method
+(Batagelj-Mrvar), validation, Phase 1 census, Phase 2 role findings, Phase 3
+speedup, Phase 4 baseline vs +triads, plan for the remaining 50%.
 
 Open issue: `git push` fails in WSL (no GitHub login). Commit in Ubuntu, push
 from Windows Command Prompt.
