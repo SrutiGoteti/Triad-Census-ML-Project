@@ -14,6 +14,7 @@ census/
   src/main.cpp                       command-line program
   tests/validate_census.py           global census vs networkx
   tests/validate_node_profiles.py    per-node counts vs brute force
+  tests/validate_threads.py          identical results for every thread count/schedule
   CMakeLists.txt, Makefile           build (use either one)
 ```
 
@@ -72,6 +73,22 @@ three nodes. Counts where the node has no arc to the other two (012/102) come fr
 inclusion-exclusion formula, and 003 is C(n-1,2) minus the rest, so every row sums to
 C(n-1,2). `scripts/build_triad_features.py` joins this file with `elliptic_nodes.csv`.
 
+## OpenMP (Phase 3)
+
+Both the global census and the per-node counts run in parallel over the outer node loop.
+```
+./build/triad_census edges.txt --threads 8 --schedule dynamic,1024
+./build/triad_census edges.txt --bench 9 --threads 4        # timing only
+```
+- Global census: each thread counts into its own 16-entry array; arrays are summed at the end.
+- Per-node counts: a triad found by one thread also credits nodes owned by other threads,
+  so those updates use `#pragma omp atomic`. Integer counts make the result independent of
+  thread count and order (checked by `tests/validate_threads.py`).
+- Schedule: node v only pairs with neighbours u > v, so low-numbered nodes do most of the
+  work. A static split is unbalanced (2 threads: thread 0 gets ~3/4 of the pairs, max ~1.33x);
+  `dynamic,1024` (the default) balances it. Phase 6 improves load balancing further.
+- Without OpenMP (e.g. a compiler without `-fopenmp`) the same code runs single-threaded.
+
 ## Validate
 
 ```
@@ -93,6 +110,13 @@ python3 tests/validate_node_profiles.py --elliptic    # ~2-3 min
    networkx, role from in/out degree), all 52 columns, every node
 2. `--elliptic`: type sums = 3 x global census, rows sum to C(n-1,2), types = sum of
    roles, and an independent Python count for ~30 nodes (top-degree hubs, labelled, random)
+
+```
+python3 tests/validate_threads.py               # ~1 min
+python3 tests/validate_threads.py --elliptic    # + Elliptic, ~1 min more
+```
+Runs 1, 2, 3, 4, 8 and 16 threads with static, dynamic,1, dynamic,64, dynamic,1024 and guided
+schedules; census and per-node CSV must be byte-identical to the 1-thread run.
 
 The triad type table is derived from the MAN definitions in C++, not copied from NetworkX,
 so the comparison is a real independent check. A deliberately planted bug (111D/111U swapped)

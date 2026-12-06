@@ -9,8 +9,8 @@ Start every new Claude chat by uploading this file and saying which phase is nex
 | 0 | Repo, environment, Elliptic loaded and converted | Done |
 | 1 | C++ global triad census, validated vs NetworkX | Done (6 Dec 2026) |
 | 2 | Per-node triad profiles + Elliptic feature CSV | Done (6 Dec 2026) |
-| 3 | First OpenMP version + speedup chart | Next |
-| 4 | Baseline RF / XGBoost on Elliptic (time split) | |
+| 3 | First OpenMP version + speedup chart | Done (6 Dec 2026) |
+| 4 | Baseline RF / XGBoost on Elliptic (time split) | Next |
 | 5 | 4-1 review report and slides | |
 | --- | **50% line (4-1 review)** | |
 | 6 | Load-balanced OpenMP, SNAP scaling | |
@@ -142,11 +142,59 @@ but almost never fan-out centres (~80x lower), rarely chain intermediaries
 this (t_021U is equal); the role split reveals it. These are means; check
 medians, non-zero rates and feature importance in Phase 7.
 
-## Next: Phase 3
-First OpenMP version of the census: parallelise the outer loop over v with
-per-thread census arrays (global) and per-thread or atomic-free row ownership
-(per-node), measure 1/2/4/8 threads on Elliptic, plot the speedup chart.
-Check results are identical to the single-thread version.
+## Phase 3 - OpenMP
 
-Open issue: `git push` fails in WSL (no GitHub login). Push from Windows
-Command Prompt, or run `gh auth login` in Ubuntu.
+Done:
+- Global census and per-node counts parallelised over the outer node loop
+  (`--threads`, `--schedule`). Census: per-thread arrays, summed at the end.
+  Per-node: atomic updates for nodes credited by other threads.
+- Load imbalance found and explained: node v only pairs with neighbours u > v,
+  so a static split gives thread 0 ~3/4 of the work on 2 threads (max ~1.33x;
+  measured 1.27x on a 1M-node test graph). `dynamic,1024` (now the default)
+  reaches 2.0x on 2 cores. Phase 6 goes further.
+- `census/tests/validate_threads.py`: 1-16 threads x 5 schedules give
+  byte-identical census and per-node output. Earlier suites still pass.
+- `--bench R` mode and `scripts/benchmark_openmp.py`: times census and
+  per-node counts for each thread count, static vs dynamic, writes
+  `results/openmp_benchmark.csv` and `results/openmp_speedup.png`.
+
+To run (WSL Ubuntu, laptop plugged in, other heavy apps closed):
+```
+sudo apt install -y python3-matplotlib
+cd census && make
+python3 tests/validate_threads.py --elliptic
+cd .. && python3 scripts/benchmark_openmp.py
+```
+
+Results on Elliptic (K's laptop, 22 logical cores, WSL Ubuntu, median of 9):
+- Thread check passes on Elliptic: 30 thread/schedule combinations identical.
+- 1 thread: census 14.4 ms, per-node counts 78 ms.
+
+| Threads | Census static | Census dynamic | Per-node static | Per-node dynamic |
+|---|---|---|---|---|
+| 1 | 1.00 | 1.00 | 1.00 | 0.97 |
+| 2 | 1.76 | 1.99 | 1.54 | 1.64 |
+| 4 | 2.71 | **3.57** | 1.88 | **2.10** |
+| 8 | 1.38 | 1.40 | 1.80 | 1.57 |
+| 16 | 1.07 | 1.49 | 1.08 | 1.02 |
+| 22 | 1.23 | 1.17 | 0.80 | 0.83 |
+
+- Peak 3.57x (census) and 2.10x (per-node) at 4 threads, dynamic schedule.
+  Dynamic beats static at 4 threads (3.57x vs 2.71x): load imbalance is real.
+- Speedup falls beyond 4 threads because Elliptic is too small: 14 ms of
+  work, so thread start-up/sync dominates; the laptop's slower efficiency
+  cores also hold back the dynamic schedule at high thread counts.
+- Per-node scales less: serial parts (58 MB table setup, one serial pass)
+  and atomic updates. Both are Phase 6 targets, with large SNAP graphs.
+- Chart: `results/openmp_speedup.png` (redraw without re-running:
+  `python3 scripts/benchmark_openmp.py --plot-only`).
+
+## Next: Phase 4
+Baseline classifiers on Elliptic with the standard time split (train on time
+steps 1-34, test on 35-49, labelled nodes only): Random Forest and XGBoost on
+the 165 original features, then + the 20 non-zero triad features. Report
+illicit-class precision, recall, F1 and the drop after the dark-market
+shutdown (time step 43+).
+
+Open issue: `git push` fails in WSL (no GitHub login). Commit in Ubuntu, push
+from Windows Command Prompt.

@@ -10,6 +10,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 
 #include "graph.hpp"
 
@@ -32,7 +33,17 @@ int triad_type(int code);
 // Total number of node triples C(n, 3). Throws if it does not fit in 64 bits.
 uint64_t total_triads(uint64_t n);
 
-// Global census of the whole graph.
+// Global census of the whole graph. Runs in parallel when built with OpenMP;
+// the result is identical for any thread count or schedule.
 Census triad_census(const Graph& g);
+
+// OpenMP controls (no-ops without OpenMP). set_threads(0) keeps the default.
+// Returns the number of threads that will be used.
+int set_threads(int threads);
+// Loop schedule for the outer loop over nodes (the CLI default is dynamic,1024;
+// static is unbalanced because low-numbered nodes do most of the work): "static", "dynamic" or
+// "guided"; chunk <= 0 uses the OpenMP default chunk. Returns false if the
+// name is unknown.
+bool set_schedule(const std::string& kind, int chunk);
 
 }  // namespace triad

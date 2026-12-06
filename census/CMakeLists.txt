@@ -11,6 +11,11 @@ endif()
 add_library(triadcore src/graph.cpp src/triad_census.cpp src/node_profile.cpp)
 target_include_directories(triadcore PUBLIC src)
 
+find_package(OpenMP)
+if(OpenMP_CXX_FOUND)
+  target_link_libraries(triadcore PUBLIC OpenMP::OpenMP_CXX)
+endif()
+
 add_executable(triad_census src/main.cpp)
 target_link_libraries(triad_census PRIVATE triadcore)
 

@@ -70,16 +70,30 @@ NodeProfiles node_profiles(const Graph& g) {
     NodeProfiles P;
     P.n = n;
     P.counts.assign(static_cast<size_t>(n) * NUM_ROLES, 0);
-    auto add = [&](uint32_t node, int role, uint64_t k) {
-        P.counts[static_cast<size_t>(node) * NUM_ROLES + role] += k;
+    // Several threads can credit the same node (as u or w), so updates in the
+    // parallel loop are atomic. Counts are integers, so the result does not
+    // depend on the order of updates or the number of threads.
+    uint64_t* C = P.counts.data();
+    auto add_atomic = [C](uint32_t node, int role, uint64_t k) {
+        uint64_t& cell = C[static_cast<size_t>(node) * NUM_ROLES + role];
+#pragma omp atomic
+        cell += k;
+    };
+    auto add = [C](uint32_t node, int role, uint64_t k) {   // single owner
+        C[static_cast<size_t>(node) * NUM_ROLES + role] += k;
     };
 
     // Closed triads (all three pairs connected): dyad type of the pair
     // opposite each node. Needed for the "isolated node" formula below.
     std::vector<uint64_t> opp_asym(n, 0), opp_mut(n, 0);
 
+    uint64_t* OA = opp_asym.data();
+    uint64_t* OM = opp_mut.data();
+
     // ---- 1. Batagelj-Mrvar enumeration (same as the global census) ----
-    for (uint32_t v = 0; v < n; ++v) {
+#pragma omp parallel for schedule(runtime)
+    for (int64_t vi = 0; vi < static_cast<int64_t>(n); ++vi) {
+        const uint32_t v = static_cast<uint32_t>(vi);
         const Neighbor* vb = g.begin(v);
         const Neighbor* ve = g.end(v);
         for (const Neighbor* pu = vb; pu != ve; ++pu) {
@@ -103,12 +117,14 @@ NodeProfiles node_profiles(const Graph& g) {
                     const int code = code_vu
                                    | ((dv & OUT) ? 4 : 0)  | ((dv & IN) ? 8 : 0)
                                    | ((du & OUT) ? 16 : 0) | ((du & IN) ? 32 : 0);
-                    add(v, T.role[code][0], 1);
-                    add(u, T.role[code][1], 1);
-                    add(w, T.role[code][2], 1);
+                    add_atomic(v, T.role[code][0], 1);
+                    add_atomic(u, T.role[code][1], 1);
+                    add_atomic(w, T.role[code][2], 1);
                     if (dv && du) {  // closed triad
-                        auto mark = [&](uint32_t x, int pair_bits) {
-                            if (pair_bits == 3) ++opp_mut[x]; else ++opp_asym[x];
+                        auto mark = [OA, OM](uint32_t x, int pair_bits) {
+                            uint64_t& cell = (pair_bits == 3) ? OM[x] : OA[x];
+#pragma omp atomic
+                            ++cell;
                         };
                         mark(v, ((du & OUT) ? 1 : 0) | ((du & IN) ? 2 : 0));   // pair u-w
                         mark(u, ((dv & OUT) ? 1 : 0) | ((dv & IN) ? 2 : 0));   // pair v-w
@@ -119,8 +135,8 @@ NodeProfiles node_profiles(const Graph& g) {
             // Triads where (v,u) is the only connected pair: v and u get their
             // 012/102 role once per third node w that touches neither.
             const uint64_t k = n - s_size - 2;
-            add(v, T.role[code_vu][0], k);
-            add(u, T.role[code_vu][1], k);
+            add_atomic(v, T.role[code_vu][0], k);
+            add_atomic(u, T.role[code_vu][1], k);
         }
     }
 
@@ -145,7 +161,10 @@ NodeProfiles node_profiles(const Graph& g) {
     const int role003 = T.role[0][0];
     const uint64_t total_per_node = (n >= 3) ? (uint64_t(n - 1) * (n - 2)) / 2 : 0;
 
-    for (uint32_t x = 0; x < n; ++x) {
+    // Each node's row is written only by the thread that owns x: no atomics.
+#pragma omp parallel for schedule(static)
+    for (int64_t xi = 0; xi < static_cast<int64_t>(n); ++xi) {
+        const uint32_t x = static_cast<uint32_t>(xi);
         uint64_t near_a = 0, near_m = 0;
         for (const Neighbor* p = g.begin(x); p != g.end(x); ++p) {
             const bool mut = (p->dir == (OUT | IN));

@@ -2,10 +2,12 @@
 //
 // Usage:
 //   triad_census <edges.txt> [--nodes nodes.csv] [--out census.csv]
-//                [--per-node node_triads.csv] [--quiet]
+//                [--per-node node_triads.csv] [--threads T]
+//                [--schedule static|dynamic|guided[,chunk]] [--bench R] [--quiet]
 //
 // stdout: CSV "triad,count" with the 16 classes in standard order.
 // stderr: load statistics and timings (suppressed by --quiet).
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -25,11 +27,16 @@ namespace {
 void usage(const char* prog) {
     std::fprintf(stderr,
         "Usage: %s <edges.txt> [--nodes nodes.csv] [--out census.csv]\n"
-        "          [--per-node node_triads.csv] [--quiet]\n"
+        "          [--per-node node_triads.csv] [--threads T]\n"
+        "          [--schedule static|dynamic|guided[,chunk]] [--bench R] [--quiet]\n"
         "  edges.txt   one 'src dst' arc per line (space, tab or comma separated)\n"
         "  --nodes     file whose first column lists node ids; adds isolated nodes\n"
         "  --out       also write the census CSV to this file\n"
         "  --per-node  write per-node triad counts (16 types + 36 roles) to this CSV\n"
+        "  --threads   OpenMP threads (default: all cores)\n"
+        "  --schedule  loop schedule for the node loop (default dynamic,1024)\n"
+        "  --bench R   timing only: run census and per-node counts R times each and\n"
+        "              print one BENCH line (median and min seconds); no CSV output\n"
         "  --quiet     no statistics on stderr\n", prog);
 }
 
@@ -66,6 +73,8 @@ void write_per_node(const std::string& path, const triad::Graph& g,
 int main(int argc, char** argv) {
     std::string edges_path, nodes_path, out_path, per_node_path;
     bool quiet = false;
+    int threads = 0, bench = 0;
+    std::string schedule = "dynamic,1024";
 
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
@@ -73,12 +82,28 @@ int main(int argc, char** argv) {
         else if (a == "--out" && i + 1 < argc)   out_path = argv[++i];
         else if (a == "--per-node" && i + 1 < argc) per_node_path = argv[++i];
         else if (a == "--quiet")                 quiet = true;
+        else if (a == "--threads" && i + 1 < argc)  threads = std::atoi(argv[++i]);
+        else if (a == "--schedule" && i + 1 < argc) schedule = argv[++i];
+        else if (a == "--bench" && i + 1 < argc)    bench = std::atoi(argv[++i]);
         else if (a == "-h" || a == "--help")     { usage(argv[0]); return 0; }
         else if (!a.empty() && a[0] == '-')      { usage(argv[0]); return 2; }
         else if (edges_path.empty())             edges_path = a;
         else                                     { usage(argv[0]); return 2; }
     }
     if (edges_path.empty()) { usage(argv[0]); return 2; }
+
+    // Schedule "kind" or "kind,chunk"
+    std::string sched_kind = schedule;
+    int sched_chunk = 0;
+    if (auto c = schedule.find(','); c != std::string::npos) {
+        sched_kind = schedule.substr(0, c);
+        sched_chunk = std::atoi(schedule.c_str() + c + 1);
+    }
+    if (!triad::set_schedule(sched_kind, sched_chunk)) {
+        std::fprintf(stderr, "error: unknown schedule '%s'\n", schedule.c_str());
+        return 2;
+    }
+    const int nthreads = triad::set_threads(threads);
 
     using clk = std::chrono::steady_clock;
     try {
@@ -87,6 +112,36 @@ int main(int argc, char** argv) {
         if (!nodes_path.empty()) g.load_node_ids(nodes_path);
         g.load_edges(edges_path);
         auto t1 = clk::now();
+
+        if (bench > 0) {
+            auto secs = [](clk::time_point a, clk::time_point b) {
+                return std::chrono::duration<double>(b - a).count();
+            };
+            std::vector<double> tc, tn;
+            uint64_t check = 0;   // keeps the work from being optimised away
+            for (int r = 0; r < bench; ++r) {
+                auto a = clk::now();
+                triad::Census c = triad::triad_census(g);
+                auto b = clk::now();
+                triad::NodeProfiles P = triad::node_profiles(g);
+                auto d = clk::now();
+                check += c[1] + P.counts[0];
+                tc.push_back(secs(a, b));
+                tn.push_back(secs(b, d));
+            }
+            auto med = [](std::vector<double> v) {
+                std::sort(v.begin(), v.end());
+                size_t m = v.size() / 2;
+                return v.size() % 2 ? v[m] : 0.5 * (v[m - 1] + v[m]);
+            };
+            std::printf("BENCH threads=%d schedule=%s repeats=%d census_median=%.6f census_min=%.6f "
+                        "pernode_median=%.6f pernode_min=%.6f nodes=%u arcs=%llu check=%llu\n",
+                        nthreads, schedule.c_str(), bench, med(tc),
+                        *std::min_element(tc.begin(), tc.end()), med(tn),
+                        *std::min_element(tn.begin(), tn.end()), g.num_nodes(),
+                        (unsigned long long)g.stats().arcs, (unsigned long long)check);
+            return 0;
+        }
         triad::Census census = triad::triad_census(g);
         auto t2 = clk::now();
         double node_s = 0.0;
@@ -129,7 +184,8 @@ int main(int argc, char** argv) {
                 "sum of census    %llu (= C(n,3) = %llu)\n"
                 "load time        %.3f s\n"
                 "census time      %.3f s\n"
-                "per-node time    %.3f s%s\n",
+                "per-node time    %.3f s%s\n"
+                "threads          %d (schedule %s)\n",
                 g.num_nodes(),
                 (unsigned long long)s.arcs, (unsigned long long)s.mutual_pairs,
                 (unsigned long long)s.lines_read, (unsigned long long)s.lines_skipped,
@@ -137,7 +193,8 @@ int main(int argc, char** argv) {
                 (unsigned long long)s.isolated_nodes,
                 (unsigned long long)sum,
                 (unsigned long long)triad::total_triads(g.num_nodes()),
-                load_s, census_s, node_s, per_node_path.empty() ? " (not requested)" : "");
+                load_s, census_s, node_s, per_node_path.empty() ? " (not requested)" : "",
+                nthreads, schedule.c_str());
         }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "error: %s\n", e.what());

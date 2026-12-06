@@ -3,6 +3,10 @@
 
 #include <stdexcept>
 
+#ifdef _OPENMP
+#include <omp.h>
+#endif
+
 namespace triad {
 
 namespace {
@@ -94,54 +98,91 @@ uint64_t total_triads(uint64_t n) {
 
 Census triad_census(const Graph& g) {
     Census census{};
-    const uint64_t n = g.num_nodes();
+    const int64_t n = static_cast<int64_t>(g.num_nodes());
 
-    for (uint32_t v = 0; v < n; ++v) {
-        const Neighbor* vb = g.begin(v);
-        const Neighbor* ve = g.end(v);
+    // Each thread counts into its own array; arrays are added at the end.
+    // The loop schedule is set at runtime (see set_schedule). Node v only pairs
+    // with neighbours u > v, so low-numbered nodes do more work: a static split
+    // is unbalanced and a dynamic schedule is the better default.
+#pragma omp parallel
+    {
+        Census local{};
+#pragma omp for schedule(runtime) nowait
+        for (int64_t vi = 0; vi < n; ++vi) {
+            const uint32_t v = static_cast<uint32_t>(vi);
+            const Neighbor* vb = g.begin(v);
+            const Neighbor* ve = g.end(v);
 
-        for (const Neighbor* pu = vb; pu != ve; ++pu) {
-            const uint32_t u = pu->id;
-            if (u <= v) continue;                 // each connected pair once, v < u
+            for (const Neighbor* pu = vb; pu != ve; ++pu) {
+                const uint32_t u = pu->id;
+                if (u <= v) continue;             // each connected pair once, v < u
 
-            const int code_vu = ((pu->dir & OUT) ? 1 : 0) | ((pu->dir & IN) ? 2 : 0);
+                const int code_vu = ((pu->dir & OUT) ? 1 : 0) | ((pu->dir & IN) ? 2 : 0);
 
-            // Walk the union S = N(v) U N(u) \ {u, v} with a sorted merge.
-            // For each w we get dv = arcs between v and w, du = arcs between u and w.
-            const Neighbor* a = vb;
-            const Neighbor* b = g.begin(u);
-            const Neighbor* bend = g.end(u);
-            uint64_t s_size = 0;
+                // Walk the union S = N(v) U N(u) \ {u, v} with a sorted merge.
+                // For each w: dv = arcs between v and w, du = arcs between u and w.
+                const Neighbor* a = vb;
+                const Neighbor* b = g.begin(u);
+                const Neighbor* bend = g.end(u);
+                uint64_t s_size = 0;
 
-            while (a != ve || b != bend) {
-                uint32_t w;
-                uint8_t dv = 0, du = 0;
-                if (b == bend || (a != ve && a->id < b->id)) { w = a->id; dv = a->dir; ++a; }
-                else if (a == ve || b->id < a->id)           { w = b->id; du = b->dir; ++b; }
-                else                                         { w = a->id; dv = a->dir; du = b->dir; ++a; ++b; }
+                while (a != ve || b != bend) {
+                    uint32_t w;
+                    uint8_t dv = 0, du = 0;
+                    if (b == bend || (a != ve && a->id < b->id)) { w = a->id; dv = a->dir; ++a; }
+                    else if (a == ve || b->id < a->id)           { w = b->id; du = b->dir; ++b; }
+                    else                                         { w = a->id; dv = a->dir; du = b->dir; ++a; ++b; }
 
-                if (w == u || w == v) continue;
-                ++s_size;
+                    if (w == u || w == v) continue;
+                    ++s_size;
 
-                // Count this triad only from its canonical (v, u) pair.
-                if (u < w || (v < w && w < u && dv == 0)) {
-                    int code = code_vu
-                             | ((dv & OUT) ? 4 : 0)  | ((dv & IN) ? 8 : 0)
-                             | ((du & OUT) ? 16 : 0) | ((du & IN) ? 32 : 0);
-                    ++census[kTable.t[code]];
+                    // Count this triad only from its canonical (v, u) pair.
+                    if (u < w || (v < w && w < u && dv == 0)) {
+                        int code = code_vu
+                                 | ((dv & OUT) ? 4 : 0)  | ((dv & IN) ? 8 : 0)
+                                 | ((du & OUT) ? 16 : 0) | ((du & IN) ? 32 : 0);
+                        ++local[kTable.t[code]];
+                    }
                 }
-            }
 
-            // Triads where (v,u) is the only connected pair: 012 or 102.
-            const int dyad_type = (code_vu == 3) ? T102 : T012;
-            census[dyad_type] += n - s_size - 2;
+                // Triads where (v,u) is the only connected pair: 012 or 102.
+                const int dyad_type = (code_vu == 3) ? T102 : T012;
+                local[dyad_type] += static_cast<uint64_t>(n) - s_size - 2;
+            }
         }
+#pragma omp critical
+        for (int t = 0; t < NUM_TRIADS; ++t) census[t] += local[t];
     }
 
     uint64_t non_empty = 0;
     for (int t = 1; t < NUM_TRIADS; ++t) non_empty += census[t];
-    census[T003] = total_triads(n) - non_empty;
+    census[T003] = total_triads(static_cast<uint64_t>(n)) - non_empty;
     return census;
+}
+
+int set_threads(int threads) {
+#ifdef _OPENMP
+    if (threads > 0) omp_set_num_threads(threads);
+    return omp_get_max_threads();
+#else
+    (void)threads;
+    return 1;
+#endif
+}
+
+bool set_schedule(const std::string& kind, int chunk) {
+#ifdef _OPENMP
+    omp_sched_t k;
+    if (kind == "static") k = omp_sched_static;
+    else if (kind == "dynamic") k = omp_sched_dynamic;
+    else if (kind == "guided") k = omp_sched_guided;
+    else return false;
+    omp_set_schedule(k, chunk);   // chunk <= 0 means the default chunk size
+    return true;
+#else
+    (void)chunk;
+    return kind == "static" || kind == "dynamic" || kind == "guided";
+#endif
 }
 
 }  // namespace triad
