@@ -23,3 +23,6 @@ venv/
 Thumbs.db
 .vscode/
 .idea/
+results/elliptic_node_triads.csv
+data/processed/
+census/build/

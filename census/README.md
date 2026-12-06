@@ -1,7 +1,8 @@
 # census/ - C++ triad census
 
-Global directed triad census using the Batagelj-Mrvar algorithm (2001),
-O(m * max_degree), validated against `networkx.triadic_census`.
+Directed triad census using the Batagelj-Mrvar algorithm (2001), O(m * max_degree):
+the global census (Phase 1) and per-node triad counts by role (Phase 2), validated
+against `networkx.triadic_census` and brute force.
 
 ## Layout
 
@@ -9,8 +10,10 @@ O(m * max_degree), validated against `networkx.triadic_census`.
 census/
   src/graph.hpp, graph.cpp           edge-list loader -> CSR graph with direction flags
   src/triad_census.hpp, .cpp         Batagelj-Mrvar global census (16 MAN classes)
+  src/node_profile.hpp, .cpp         per-node counts: 16 types + 36 roles
   src/main.cpp                       command-line program
-  tests/validate_census.py           exact comparison against networkx
+  tests/validate_census.py           global census vs networkx
+  tests/validate_node_profiles.py    per-node counts vs brute force
   CMakeLists.txt, Makefile           build (use either one)
 ```
 
@@ -46,6 +49,29 @@ Input rules: one `src dst` per line; space, tab, comma or semicolon separated; h
 `#`/`%` comment lines are skipped; ids are any 64-bit integers. Self-loops are dropped and
 repeated arcs are counted once, the same as a NetworkX `DiGraph`.
 
+## Per-node triad counts (Phase 2)
+
+```
+./build/triad_census edges.txt --nodes nodes.csv --per-node node_triads.csv
+```
+One row per node: `node_id`, 16 columns `t_<type>` (triads of that type containing the
+node) and 36 columns `r_<type>_out<a>_in<b>` (the same, split by the node's role: its
+out-degree a and in-degree b inside the triad). Examples:
+
+| Column | Meaning |
+|---|---|
+| `r_021U_out0_in2` | centre of a fan-in, A->**B**<-C |
+| `r_021U_out1_in0` | one of the senders of a fan-in |
+| `r_021D_out2_in0` | centre of a fan-out, A<-**B**->C |
+| `r_021C_out1_in1` | middle of a chain, A->**B**->C |
+| `r_030T_out2_in0` | source of a transitive triad |
+| `r_012_out0_in0` | not connected; the other two nodes have one arc |
+
+Each connected triad is found once by the same Batagelj-Mrvar loop and credited to all
+three nodes. Counts where the node has no arc to the other two (012/102) come from an
+inclusion-exclusion formula, and 003 is C(n-1,2) minus the rest, so every row sums to
+C(n-1,2). `scripts/build_triad_features.py` joins this file with `elliptic_nodes.csv`.
+
 ## Validate
 
 ```
@@ -58,6 +84,15 @@ What it checks:
 2. 60 random graphs: sparse, dense, highly reciprocal, hub-heavy, with isolated nodes
 3. Messy input: headers, comments, CRLF, self-loops, duplicates, negative and huge ids
 4. `--elliptic`: the real Elliptic graph, plus the speed-up over NetworkX
+
+```
+python3 tests/validate_node_profiles.py               # ~10 s
+python3 tests/validate_node_profiles.py --elliptic    # ~2-3 min
+```
+1. 40 small random graphs: every triple of nodes checked by brute force (type from
+   networkx, role from in/out degree), all 52 columns, every node
+2. `--elliptic`: type sums = 3 x global census, rows sum to C(n-1,2), types = sum of
+   roles, and an independent Python count for ~30 nodes (top-degree hubs, labelled, random)
 
 The triad type table is derived from the MAN definitions in C++, not copied from NetworkX,
 so the comparison is a real independent check. A deliberately planted bug (111D/111U swapped)

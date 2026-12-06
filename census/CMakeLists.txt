@@ -8,7 +8,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-add_library(triadcore src/graph.cpp src/triad_census.cpp)
+add_library(triadcore src/graph.cpp src/triad_census.cpp src/node_profile.cpp)
 target_include_directories(triadcore PUBLIC src)
 
 add_executable(triad_census src/main.cpp)

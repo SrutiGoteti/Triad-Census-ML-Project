@@ -2,17 +2,18 @@
 #                                make test   -> run validation against NetworkX
 CXX      ?= g++
 CXXFLAGS ?= -O2 -std=c++17 -Wall -Wextra
-SRC       = src/graph.cpp src/triad_census.cpp src/main.cpp
+SRC       = src/graph.cpp src/triad_census.cpp src/node_profile.cpp src/main.cpp
 BIN       = build/triad_census
 
 all: $(BIN)
 
-$(BIN): $(SRC) src/graph.hpp src/triad_census.hpp
+$(BIN): $(SRC) src/graph.hpp src/triad_census.hpp src/node_profile.hpp
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) $(SRC) -o $(BIN)
 
 test: $(BIN)
-	python tests/validate_census.py --bin $(BIN)
+	python3 tests/validate_census.py --bin $(BIN)
+	python3 tests/validate_node_profiles.py --bin $(BIN)
 
 clean:
 	rm -rf build

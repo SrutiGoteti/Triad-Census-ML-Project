@@ -8,8 +8,8 @@ Start every new Claude chat by uploading this file and saying which phase is nex
 |---|---|---|
 | 0 | Repo, environment, Elliptic loaded and converted | Done |
 | 1 | C++ global triad census, validated vs NetworkX | Done (6 Dec 2026) |
-| 2 | Per-node triad profiles + Elliptic feature CSV | Next |
-| 3 | First OpenMP version + speedup chart | |
+| 2 | Per-node triad profiles + Elliptic feature CSV | Done (6 Dec 2026) |
+| 3 | First OpenMP version + speedup chart | Next |
 | 4 | Baseline RF / XGBoost on Elliptic (time split) | |
 | 5 | 4-1 review report and slides | |
 | --- | **50% line (4-1 review)** | |
@@ -88,9 +88,65 @@ Results on Elliptic (WSL Ubuntu, g++ 13, `-O2`, single thread):
 - Build note: Windows has no g++ here, so build and run in WSL Ubuntu
   (`cd /mnt/r/Triad_Census_Project/Triad-Census-ML-Project/census && make`).
 
-## Next: Phase 2
-Per-node triad profiles: for every node, count how many triads of each of the
-16 types it belongs to (also by role inside the triad, if useful), written as
-`data/processed/elliptic_triad_features.csv` keyed by txId. Validate per-node
-counts against a brute-force Python version on small graphs, and check that
-the per-node counts summed over nodes equal 3 x the global census.
+## Phase 2 - per-node triad counts
+
+Done:
+- `census/src/node_profile.*`: for every node, triads of each of the 16 types
+  it belongs to, plus the same split into 36 roles (node's out/in degree inside
+  the triad, e.g. `r_021U_out0_in2` = centre of a fan-in). Same Batagelj-Mrvar
+  loop as Phase 1; isolated-node cases by inclusion-exclusion; 003 by remainder.
+- `triad_census ... --per-node file.csv` writes node_id + 52 columns.
+- `scripts/build_triad_features.py`: runs it and joins with `elliptic_nodes.csv`
+  -> `data/processed/elliptic_triad_features.csv` (node_id, txId, time_step,
+  label + 52 columns); prints all-zero columns and mean counts by label.
+- `census/tests/validate_node_profiles.py`: brute force over all triples on
+  40 random graphs (all columns, all nodes); on Elliptic: type sums = 3 x global
+  census, rows sum to C(n-1,2), types = sum of roles, independent Python count
+  on ~30 nodes. A planted bug in the formula fails immediately.
+- Elliptic-sized synthetic graph: per-node counts in 0.23 s.
+
+To run (WSL Ubuntu):
+```
+cd census && make
+python3 tests/validate_node_profiles.py --elliptic
+cd .. && python3 scripts/build_triad_features.py
+```
+
+Results on Elliptic (WSL Ubuntu, single thread):
+- All validation checks pass on the real graph (max degree 473).
+- Per-node counts 0.20 s (global census 0.055 s); 3.5 s including CSV writing.
+- `data/processed/elliptic_triad_features.csv`: 203,769 rows x 52 triad columns.
+- 32 columns are 0 for every node (no reciprocal arcs, no cycles), leaving
+  20 usable triad features for ML.
+- Labels in elliptic_nodes.csv: 1 = illicit (4,545), 0 = licit (42,019),
+  -1 = unknown (157,205).
+
+Mean count per node by label:
+
+| Feature | Unknown | Licit | Illicit |
+|---|---|---|---|
+| t_021D | 2.085 | 18.789 | 1.513 |
+| t_021U | 17.589 | 41.584 | 41.825 |
+| t_021C | 3.348 | 4.819 | 1.621 |
+| t_030T | 0.134 | 0.106 | 0.062 |
+| r_021D_out2_in0 (fan-out centre) | 0.950 | 5.357 | 0.067 |
+| r_021D_out0_in1 (fan-out receiver) | 1.136 | 13.431 | 1.446 |
+| r_021U_out0_in2 (fan-in centre) | 2.219 | 26.175 | 26.133 |
+| r_021U_out1_in0 (fan-in sender) | 15.370 | 15.409 | 15.691 |
+| r_021C_out1_in1 (chain middle) | 1.041 | 1.890 | 0.507 |
+| r_030T_out2_in0 (transitive source) | 0.049 | 0.024 | 0.000 |
+
+Observations: illicit transactions are fan-in centres as often as licit ones,
+but almost never fan-out centres (~80x lower), rarely chain intermediaries
+(~3.7x lower) and never transitive sources. The 16 type counts alone hide
+this (t_021U is equal); the role split reveals it. These are means; check
+medians, non-zero rates and feature importance in Phase 7.
+
+## Next: Phase 3
+First OpenMP version of the census: parallelise the outer loop over v with
+per-thread census arrays (global) and per-thread or atomic-free row ownership
+(per-node), measure 1/2/4/8 threads on Elliptic, plot the speedup chart.
+Check results are identical to the single-thread version.
+
+Open issue: `git push` fails in WSL (no GitHub login). Push from Windows
+Command Prompt, or run `gh auth login` in Ubuntu.
