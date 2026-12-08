@@ -7,10 +7,10 @@ Start every new Claude chat by uploading this file and saying which phase is nex
 | Phase | Goal | Status |
 |---|---|---|
 | 0 | Repo, environment, Elliptic loaded and converted | Done |
-| 1 | C++ global triad census, validated vs NetworkX | Done (6 Dec 2026) |
-| 2 | Per-node triad profiles + Elliptic feature CSV | Done (6 Dec 2026) |
-| 3 | First OpenMP version + speedup chart | Done (6 Dec 2026) |
-| 4 | Baseline RF / XGBoost on Elliptic (time split) | Done (7 Dec 2026) |
+| 1 | C++ global triad census, validated vs NetworkX | Done  |
+| 2 | Per-node triad profiles + Elliptic feature CSV | Done  |
+| 3 | First OpenMP version + speedup chart | Done |
+| 4 | Baseline RF / XGBoost on Elliptic (time split) | Done |
 | 5 | 4-1 review report and slides | Done (7 Dec 2026) |
 | --- | **50% line (4-1 review)** | |
 | 6 | Load-balanced OpenMP, SNAP scaling | Next |
