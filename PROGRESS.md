@@ -1,6 +1,5 @@
 # PROGRESS
 
-Start every new Claude chat by uploading this file and saying which phase is next.
 
 ## Status
 
