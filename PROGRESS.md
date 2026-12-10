@@ -11,7 +11,7 @@ Start every new Claude chat by uploading this file and saying which phase is nex
 | 2 | Per-node triad profiles + Elliptic feature CSV | Done  |
 | 3 | First OpenMP version + speedup chart | Done |
 | 4 | Baseline RF / XGBoost on Elliptic (time split) | Done |
-| 5 | 4-1 review report and slides | Done (7 Dec 2026) |
+| 5 | 4-1 review report and slides | Done |
 | --- | **50% line (4-1 review)** | |
 | 6 | Load-balanced OpenMP, SNAP scaling | Next |
 | 7 | ML with triad features, feature importance | |
