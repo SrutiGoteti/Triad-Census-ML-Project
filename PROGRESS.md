@@ -12,7 +12,7 @@
 | 4 | Baseline RF / XGBoost on Elliptic (time split) | Done |
 | 5 | 4-1 review report and slides | Done |
 | --- | **50% line (4-1 review)** | |
-| 6 | Load-balanced OpenMP, SNAP scaling | Code done; final benchmark run to do |
+| 6 | Load-balanced OpenMP, SNAP scaling | Done |
 | 7 | ML with triad features, feature importance | Next |
 | 8 | GNN baseline (GCN / GraphSAGE) | |
 | 9 | Neo4j Cypher comparison | |
@@ -323,7 +323,49 @@ Phase 3 time / Phase 6 time (>1 means Phase 6 is faster):
   cores and inflated speedups (e.g. 14.75x on Elliptic); ignore run 1
   speedups. Run 2 pinned the baseline.
 
-Final run with `auto`, sleep turned off: (paste here)
+Final run with `auto` (Phase 6 version = `--schedule auto --accum auto`),
+sleep turned off. Phase 3 time / Phase 6 time (>1 means Phase 6 is faster):
+
+| Graph | Part | 1 | 2 | 4 | 8 | 16 | 22 |
+|---|---|---|---|---|---|---|---|
+| elliptic | census | 0.87 | 0.87 | 0.90 | 0.70 | 1.01 | 0.41 |
+| wiki-Vote | census | 1.04 | 1.46 | 2.69 | 7.26 | 7.50 | 10.93 |
+| web-Google | census | 1.12 | 1.10 | 0.95 | 1.00 | 1.67 | 1.50 |
+| elliptic | per-node | 0.99 | 0.89 | 0.97 | 0.83 | 1.49 | 1.09 |
+| wiki-Vote | per-node | 1.01 | 1.75 | 3.63 | 9.44 | 6.14 | 7.45 |
+| web-Google | per-node | 1.19 | 1.42 | 1.15 | 1.22 | 1.46 | 1.53 |
+
+Best speedup over the pinned 1-thread baseline:
+
+| Graph | Census P3 | Census P6 | Per-node P3 | Per-node P6 |
+|---|---|---|---|---|
+| elliptic | 4.25x @8 | 3.28x @4 | 3.17x @4 | 3.08x @4 |
+| wiki-Vote | 1.39x @4 | 5.68x @8 | 1.07x @2 | 4.61x @8 |
+| web-Google | 4.09x @22 | 6.69x @16 | 2.28x @8 | 3.05x @16 |
+
+Fastest times (seconds):
+
+| Graph | Census P3 | Census P6 | Per-node P3 | Per-node P6 |
+|---|---|---|---|---|
+| elliptic | 0.0036 | 0.0046 | 0.030 | 0.031 |
+| wiki-Vote | 0.071 | 0.017 | 0.112 | 0.026 |
+| web-Google | 0.668 | 0.408 | 1.974 | 1.477 |
+
+- wiki-Vote: Phase 6 up to 10.9x faster than Phase 3 at the same thread
+  count. Phase 3 gets slower after 4 threads (only 7 node chunks; threads
+  fight over the few hubs), Phase 6 keeps improving to 8 threads.
+- web-Google: Phase 6 1.5-1.7x faster at 16-22 threads for the census, and
+  1.2-1.5x faster for per-node at every thread count (private tables up to
+  8 threads, local per-pair sums for hub rows).
+- Elliptic: now about equal (auto uses the node loop). Times are a few ms,
+  so differences like 0.41x at 22 threads are 10 ms of thread start-up, not
+  real. Elliptic is too small to need load balancing.
+- Per-node scaling still levels off (web-Google ~3x): memory-bound updates
+  to w rows and atomics above 8 threads, where private tables would exceed
+  2 GiB. Possible later work; not needed for the ML phases.
+- Laptop note: 1-thread time changes up to 2-3x depending on which core runs
+  it (performance vs efficiency cores), so the 1-thread runs are pinned.
+- Not run: wiki-Talk, soc-Pokec, soc-LiveJournal1 (optional, long).
 
 ## Next: Phase 7
 ML with triad features beyond degree: normalised/closure triad features,
