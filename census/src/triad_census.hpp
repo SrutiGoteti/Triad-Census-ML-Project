@@ -40,10 +40,14 @@ Census triad_census(const Graph& g);
 // OpenMP controls (no-ops without OpenMP). set_threads(0) keeps the default.
 // Returns the number of threads that will be used.
 int set_threads(int threads);
-// Loop schedule for the outer loop over nodes (the CLI default is dynamic,1024;
-// static is unbalanced because low-numbered nodes do most of the work): "static", "dynamic" or
-// "guided"; chunk <= 0 uses the OpenMP default chunk. Returns false if the
-// name is unknown.
+// How the outer loop is split (see parallel.hpp):
+//   "auto"  (default) "edge" when the graph has enough work, else "dynamic"
+//           with chunks sized to the graph (see parallel.hpp)
+//   "edge"  equal-cost chunks of (v, u) pairs; chunk = chunks per
+//           thread (<= 0 means 16)
+//   "static", "dynamic", "guided"  OpenMP loop over nodes; chunk <= 0 uses
+//           the OpenMP default chunk (static is unbalanced: low ids do more work)
+// Returns false if the name is unknown.
 bool set_schedule(const std::string& kind, int chunk);
 
 }  // namespace triad

@@ -14,7 +14,7 @@ census/
   src/main.cpp                       command-line program
   tests/validate_census.py           global census vs networkx
   tests/validate_node_profiles.py    per-node counts vs brute force
-  tests/validate_threads.py          identical results for every thread count/schedule
+  tests/validate_threads.py          identical results for every thread count/schedule/accum mode
   CMakeLists.txt, Makefile           build (use either one)
 ```
 
@@ -89,6 +89,27 @@ Both the global census and the per-node counts run in parallel over the outer no
   `dynamic,1024` (the default) balances it. Phase 6 improves load balancing further.
 - Without OpenMP (e.g. a compiler without `-fopenmp`) the same code runs single-threaded.
 
+## Load balancing (Phase 6)
+
+```
+./build/triad_census edges.txt --threads 16                       # defaults: edge,16 + auto
+./build/triad_census edges.txt --schedule dynamic,1024 --accum atomic   # Phase 3 behaviour
+```
+
+- `--schedule edge[,k]` (default `edge,16`): the pairs (v, u) with v < u are cut into
+  threads x k chunks of equal estimated cost (deg(v) + deg(u) + 1 per pair) and handed out
+  dynamically. Boundaries can fall inside a node's neighbour list, so a hub's work is
+  spread over many chunks; node schedules cannot split a hub. Code: `src/parallel.hpp`.
+- `--accum private|atomic|auto` (per-node counts): `private` gives each thread its own
+  n x 38 table (36 roles + 2 helper columns), zeroed by that thread and summed at the end,
+  so no atomics; `atomic` uses one shared table. `auto` (default) picks private only when
+  the tables fit in 2 GiB and are small next to the work, so Elliptic at high thread counts
+  stays on atomics and large SNAP graphs at moderate thread counts get private tables.
+- Each pair's updates to v and u are collected locally and written once per pair, which
+  removes most contention on hub rows.
+- Setup is parallel: neighbour counts, table zeroing (first touch) and the final
+  sum/inclusion-exclusion pass.
+
 ## Validate
 
 ```
@@ -115,8 +136,8 @@ python3 tests/validate_node_profiles.py --elliptic    # ~2-3 min
 python3 tests/validate_threads.py               # ~1 min
 python3 tests/validate_threads.py --elliptic    # + Elliptic, ~1 min more
 ```
-Runs 1, 2, 3, 4, 8 and 16 threads with static, dynamic,1, dynamic,64, dynamic,1024 and guided
-schedules; census and per-node CSV must be byte-identical to the 1-thread run.
+Runs 1, 2, 3, 4, 8 and 16 threads x static, dynamic,1, dynamic,1024, guided, edge,1, edge,3,
+edge,16 and edge,256 x atomic/private accumulation; census and per-node CSV must be byte-identical to the 1-thread run.
 
 The triad type table is derived from the MAN definitions in C++, not copied from NetworkX,
 so the comparison is a real independent check. A deliberately planted bug (111D/111U swapped)

@@ -7,7 +7,7 @@ BIN       = build/triad_census
 
 all: $(BIN)
 
-$(BIN): $(SRC) src/graph.hpp src/triad_census.hpp src/node_profile.hpp
+$(BIN): $(SRC) src/graph.hpp src/triad_census.hpp src/node_profile.hpp src/parallel.hpp
 	mkdir -p build
 	$(CXX) $(CXXFLAGS) $(SRC) -o $(BIN)
 

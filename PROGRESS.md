@@ -6,14 +6,14 @@
 | Phase | Goal | Status |
 |---|---|---|
 | 0 | Repo, environment, Elliptic loaded and converted | Done |
-| 1 | C++ global triad census, validated vs NetworkX | Done  |
-| 2 | Per-node triad profiles + Elliptic feature CSV | Done  |
+| 1 | C++ global triad census, validated vs NetworkX | Done |
+| 2 | Per-node triad profiles + Elliptic feature CSV | Done |
 | 3 | First OpenMP version + speedup chart | Done |
 | 4 | Baseline RF / XGBoost on Elliptic (time split) | Done |
 | 5 | 4-1 review report and slides | Done |
 | --- | **50% line (4-1 review)** | |
-| 6 | Load-balanced OpenMP, SNAP scaling | Next |
-| 7 | ML with triad features, feature importance | |
+| 6 | Load-balanced OpenMP, SNAP scaling | Code done; final benchmark run to do |
+| 7 | ML with triad features, feature importance | Next |
 | 8 | GNN baseline (GCN / GraphSAGE) | |
 | 9 | Neo4j Cypher comparison | |
 | 10 | IBM AML HI-Small (~5M transactions) at scale | |
@@ -243,21 +243,91 @@ test 16,670; 5 seeds, mean +- std of illicit F1):
 
 Done:
 - Slide deck (14 slides, speaker notes on every slide): "Triad Census for
-  Graph Anomaly Detection - 4-1 Review", in Claude (Slides). Problem, Elliptic,
+  Graph Anomaly Detection - 4-1 Review" (slides). Problem, Elliptic,
   16 triad types (diagram), what we built, validation, census, roles, OpenMP
   chart, classifier table, key finding, status, plan, summary.
 - Written report: "Triad Census for Graph Anomaly Detection - 4-1 Review
-  Report", in Claude (Docs): abstract, introduction, dataset, method,
+  Report": abstract, introduction, dataset, method,
   implementation, validation, results, discussion, plan, references.
 - Both can be shared with the team and exported (deck: PDF/PowerPoint;
   report: Word/PDF).
 - To fill in: team member names on the cover slide.
 
-## Next: Phase 6
-Load-balanced OpenMP (e.g. degree-aware ordering or edge-based work
-partitioning, per-thread buffers instead of atomics for per-node counts,
-parallel table setup) and scaling runs on large SNAP graphs (millions of
-edges), with the same thread-consistency tests.
+## Phase 6 - load balancing and SNAP scaling
+
+Done:
+- `census/src/parallel.hpp`: two ways to split the work across threads.
+  - edge mode: pairs (v, u), v < u, cut into threads x 16 chunks of equal
+    estimated cost (deg v + deg u + 1), handed out dynamically. Chunk
+    boundaries can fall inside a hub's neighbour list, which no node
+    schedule can do.
+  - `--schedule auto` (default): edge mode when the total work is at least
+    20M (sum of deg v + deg u + 1), otherwise a dynamic node loop with chunks
+    of n / (16 x threads) nodes (64-1024). Small graphs like Elliptic (5.1M)
+    get the node loop, because building edge chunks costs as much as the
+    census there. Census and per-node counts share the same driver.
+- Per-node counts: `--accum private` (one n x 38 table per thread, no atomics,
+  summed at the end), `--accum atomic` (Phase 3), `--accum auto` (default:
+  private only if tables fit in 2 GiB and are small next to the work).
+  Updates to v and u are summed locally per pair and written once (removes
+  hub-row contention). Table zeroing, neighbour counts and the final pass are
+  parallel (Phase 3 had a serial 58 MB setup and one serial pass).
+- `tests/validate_threads.py`: 6 thread counts x 9 schedules (edge,1 / 3 /
+  16 / 256, auto, and the Phase 3 ones) x 2 accum modes = 108 runs per
+  graph, on 5 random graphs (incl. dense hubs and a 2-node graph) and
+  Elliptic: all byte-identical. A planted chunk-boundary bug fails it.
+  Phase 1-2 suites still pass.
+- `scripts/download_snap.py`: wiki-Vote, soc-Epinions1, soc-Slashdot0902,
+  web-Google, wiki-Talk (hub of degree ~100k), and with `--set all`
+  soc-Pokec and soc-LiveJournal1, into `data/snap/` (git-ignored).
+- `scripts/benchmark_scaling.py`: Phase 3 version (dynamic,1024 + atomic) vs
+  Phase 6 version (auto + auto) on every graph and thread count. Each 1-thread
+  run is pinned to the fastest core (taskset); the faster 1-thread run is the
+  baseline. Prints a Phase 3 / Phase 6 time-ratio table. Writes
+  `results/phase6_scaling.csv` and `results/phase6_speedup.png`.
+
+To run (WSL Ubuntu, laptop plugged in, sleep turned off):
+```
+cd census && make -B && make test && python3 tests/validate_threads.py --elliptic
+cd .. && python3 scripts/download_snap.py            # add --set all for Pokec/LiveJournal
+python3 scripts/benchmark_scaling.py --graphs elliptic wiki-Vote web-Google
+```
+
+Benchmark on K's laptop (22 logical cores), run 2, edge,16 as the Phase 6
+version (before auto). The laptop slept during runs 1 and 2, so treat single
+numbers with care; the pattern was the same in both runs.
+
+Phase 3 time / Phase 6 time (>1 means Phase 6 is faster):
+
+| Graph | Part | 1 | 2 | 4 | 8 | 16 | 22 |
+|---|---|---|---|---|---|---|---|
+| elliptic | census | 0.88 | 1.41 | 0.58 | 0.59 | 0.36 | 0.44 |
+| wiki-Vote | census | 0.92 | 1.56 | 3.25 | 4.44 | 6.70 | 4.15 |
+| web-Google | census | 1.00 | 0.95 | 0.86 | 0.82 | 1.86 | 1.93 |
+| elliptic | per-node | 1.01 | 1.11 | 0.74 | 0.85 | 0.78 | 0.71 |
+| wiki-Vote | per-node | 0.90 | 2.06 | 4.09 | 5.16 | 6.54 | 2.65 |
+| web-Google | per-node | 1.02 | 1.37 | 1.11 | 0.88 | 1.49 | 1.72 |
+
+- wiki-Vote (7k nodes, big hubs): Phase 6 up to 6.7x faster. Phase 3 gives
+  every thread 1024 nodes, so this graph is only 7 chunks, and Phase 3 stops
+  improving after 2 threads (census 0.13-0.16 s at 2-22 threads vs Phase 6
+  0.022 s at 16).
+- web-Google: equal up to 8 threads; at 16-22 threads Phase 6 is ~1.9x
+  faster (census 0.31 s vs 0.60 s). Per-node: private tables win at 2
+  threads (2.31 vs 3.17 s); at 16+ threads auto switches to atomic (tables
+  would be > 2 GiB) and per-node levels off at ~1.17 s.
+- Elliptic: edge,16 was slower (0.36-0.6x). The graph is too small: building
+  chunks costs as much as the census. This is why `auto` now uses the node
+  loop for Elliptic.
+- Run 1 used an unpinned 1-thread baseline that landed on slow efficiency
+  cores and inflated speedups (e.g. 14.75x on Elliptic); ignore run 1
+  speedups. Run 2 pinned the baseline.
+
+Final run with `auto`, sleep turned off: (paste here)
+
+## Next: Phase 7
+ML with triad features beyond degree: normalised/closure triad features,
+neighbour-averaged triad profiles, a degree-only control, feature importance.
 
 Open issue: `git push` fails in WSL (no GitHub login). Commit in Ubuntu, push
 from Windows Command Prompt.
