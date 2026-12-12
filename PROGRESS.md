@@ -13,7 +13,7 @@
 | 5 | 4-1 review report and slides | Done |
 | --- | **50% line (4-1 review)** | |
 | 6 | Load-balanced OpenMP, SNAP scaling | Done |
-| 7 | ML with triad features, feature importance | Next |
+| 7 | ML with triad features, feature importance | Graph-only done; full run (with AF) to do |
 | 8 | GNN baseline (GCN / GraphSAGE) | |
 | 9 | Neo4j Cypher comparison | |
 | 10 | IBM AML HI-Small (~5M transactions) at scale | |
@@ -367,9 +367,72 @@ Fastest times (seconds):
   it (performance vs efficiency cores), so the 1-thread runs are pinned.
 - Not run: wiki-Talk, soc-Pokec, soc-LiveJournal1 (optional, long).
 
-## Next: Phase 7
-ML with triad features beyond degree: normalised/closure triad features,
-neighbour-averaged triad profiles, a degree-only control, feature importance.
+## Phase 7 - do triads add anything beyond degree?
+
+Done:
+- `scripts/build_phase7_features.py` -> `data/processed/elliptic_phase7_features.csv`
+  (node_id, txId, time_step, label + 43 columns):
+  - DEG (9): in, out, C(in,2), C(out,2), in*out, and the sums of in/out
+    degree over in-neighbours and over out-neighbours (degree-only control).
+  - CLO (4): clustering, closed share of connected triads, 030T source and
+    sink shares.
+  - NBR (12): mean over in-neighbours and over out-neighbours of 6 triad
+    columns (t_021D, t_021U, t_021C, t_030T, fan-out centre, fan-in centre).
+  - NDEG (18): mean over in/out-neighbours of the 9 DEG columns
+    (neighbour-averaged degree, the control for NBR).
+  - Checks on the real graph (0 mutual pairs): fan-out centre + 030T source =
+    C(out,2), fan-in centre + 030T sink = C(in,2), chain middle + 030T middle
+    = in*out, exactly, for every node. So open-triad counts are degree
+    formulas minus a closed-triad correction.
+- `scripts/train_phase7.py`: Phase 4 setup (labelled only, train 1-34, test
+  35-49, RF 50 trees / max_features 50, XGBoost 300 trees depth 6, 5 seeds).
+  Each set is compared with its base set on the same seeds (gain mean +- std;
+  "real" if |gain| > 2 std and > 0.005). Group permutation importance (whole
+  group shuffled, drop in test F1) for RF on GRAPH and AF+GRAPH.
+  `--graph-only` skips the Elliptic features file.
+  Writes results/phase7_metrics.csv, phase7_gains.csv,
+  phase7_group_importance.csv, phase7_f1.png.
+
+Graph-only results (Random Forest, real Elliptic labels, 5 seeds):
+
+| Features | n | F1 | F1 35-42 | F1 43-49 |
+|---|---|---|---|---|
+| DEG | 9 | 0.140 +- 0.009 | 0.173 | 0.019 |
+| TRI | 20 | 0.138 +- 0.005 | 0.169 | 0.021 |
+| DEG+TRI | 29 | 0.142 +- 0.007 | 0.173 | 0.020 |
+| DEG+CLO | 13 | 0.140 +- 0.010 | 0.172 | 0.019 |
+| DEG+NDEG | 27 | 0.267 +- 0.009 | 0.333 | 0.020 |
+| DEG+NBR | 21 | 0.245 +- 0.005 | 0.303 | 0.027 |
+| DEG+NDEG+NBR | 39 | 0.260 +- 0.006 | 0.321 | 0.023 |
+| GRAPH (DEG+TRI+CLO+NBR) | 45 | 0.263 +- 0.009 | 0.328 | 0.026 |
+
+Gains over the base set (same seeds):
+- DEG+TRI vs DEG: +0.001 +- 0.007 (noise). TRI alone = DEG alone.
+- DEG+CLO vs DEG: -0.001 +- 0.003 (noise).
+- DEG+NBR vs DEG: +0.105 +- 0.005 (real), but DEG+NDEG vs DEG: +0.127 +- 0.009.
+- DEG+NDEG+NBR vs DEG+NDEG: -0.007 +- 0.009 (noise).
+
+Finding: on Elliptic, triad counts carry no information beyond degree, at
+the node itself (TRI = DEG, proven by the identities above) or one step away
+(neighbour-averaged triads lose to neighbour-averaged degree). Closure adds
+nothing: only 8,623 closed triads, 1-4% of nodes have any. The extra signal
+from the neighbourhood is real (F1 0.14 -> 0.27) but it is degree, not
+triad shape. Group importance in GRAPH (NBR 0.188, TRI 0.142, DEG 0.009,
+CLO 0.000) only shows which correlated copy the forest happened to use.
+
+To run the full version (with LF/AF, needs elliptic_txs_features.csv):
+```
+python3 scripts/build_phase7_features.py
+python3 scripts/train_phase7.py
+```
+Takes ~10-20 min (RF + XGBoost, 17 sets x 5 seeds). Expected question:
+does AF+NBR or AF+NDEG beat AF (0.814)? AF already aggregates neighbour
+features, so probably not.
+
+Full results: (paste here)
+
+## Next: Phase 8
+GNN baseline (GCN / GraphSAGE) on the same split, compared with RF on AF.
 
 Open issue: `git push` fails in WSL (no GitHub login). Commit in Ubuntu, push
 from Windows Command Prompt.
